@@ -10,6 +10,7 @@ var th := 1
 var cell := Vector2i.ZERO
 var hideable := false
 var occupied := false
+var used := false          # item da cela já usado (cama desmontada, balde revirado...)
 var rect := Rect2()
 
 func _process(_delta: float) -> void:
@@ -27,6 +28,10 @@ func _draw() -> void:
 		"plant": _plant()
 		"barrel": _barrel()
 		"crate": _crate(W)
+		"cot": _cot(W, H)
+		"ironbed": _ironbed(W, H)
+		"bucket": _bucket()
+		"blanket": _blanket(W)
 
 func _eyes(x: float, y: float) -> void:
 	# olhinhos brilhando no escuro: o jogador escondido
@@ -105,3 +110,41 @@ func _crate(W: int) -> void:
 		for k in range(10):
 			draw_rect(Rect2(x + 3 + k, 4 + k, 1, 1), Color("5c4326"))
 			draw_rect(Rect2(x + 12 - k, 4 + k, 1, 1), Color("5c4326"))
+
+func _cot(W: int, H: int) -> void:
+	draw_rect(Rect2(0, 0, W, H), Color("3b2a1c"))
+	draw_rect(Rect2(2, 2, W - 4, H - 4), Color("a89060"))
+	draw_rect(Rect2(4, 3, W - 8, 8), Color("e8e0cc"))       # travesseiro
+	draw_rect(Rect2(4, 3, W - 8, 1), Color("ffffff"))
+	draw_rect(Rect2(2, 14, W - 4, H - 16), Color("7b6a48"))
+	draw_rect(Rect2(2, 14, W - 4, 1), Color("9a8658"))
+
+func _ironbed(W: int, H: int) -> void:
+	var iron := Color("6a6f7a")
+	var dark := Color("3a3f4a")
+	draw_rect(Rect2(0, 0, W, H), dark)
+	draw_rect(Rect2(2, 3, W - 4, H - 6), Color("8a8a7a"))
+	draw_rect(Rect2(0, 0, W, 3), iron)
+	for i in range(0, W, 4):
+		draw_rect(Rect2(i, 0, 1, 5), Color("9aa0ac"))
+	draw_rect(Rect2(0, H - 3, W, 3), iron)
+	if used:
+		draw_rect(Rect2(W - 3, H - 4, 3, 4), Color("050208"))   # perna arrancada
+	else:
+		draw_rect(Rect2(W - 3, H - 4, 3, 4), iron)
+
+func _bucket() -> void:
+	draw_rect(Rect2(4, 5, 8, 10), Color("6a6f7a"))
+	draw_rect(Rect2(3, 4, 10, 2), Color("9aa0ac"))
+	draw_rect(Rect2(5, 6, 6, 8), Color("3a3f4a"))
+	draw_rect(Rect2(4, 15, 8, 1), Color(0, 0, 0, 0.4))
+	if not used:
+		draw_rect(Rect2(7, 2, 2, 2), Color("c9c9c9"))             # arame aparecendo
+
+func _blanket(W: int) -> void:
+	draw_rect(Rect2(1, 5, W - 2, 9), Color("6b7a5a"))
+	draw_rect(Rect2(1, 5, W - 2, 1), Color("8a9a74"))
+	draw_rect(Rect2(3, 8, W - 6, 1), Color("4e5c40"))
+	draw_rect(Rect2(3, 11, W - 6, 1), Color("4e5c40"))
+	if used:
+		draw_rect(Rect2(W - 8, 5, 7, 9), Color("23100a"))         # tira rasgada

@@ -1,24 +1,31 @@
 class_name TileLayer
 extends Node2D
-## Desenha o chão, as paredes, as portas e o chão que desmorona.
+## Desenha o chão, as paredes, as portas, as grades e o chão que desmorona.
 
 const T := 16
 
 var level
 var themes := {
 	"mansion": {
-		"style": "paper",
+		"wstyle": "paper", "fstyle": "planks",
 		"floor_a": Color("6d4a39"), "floor_b": Color("654333"), "line": Color("523427"),
 		"top": Color("1d1220"), "rim": Color("3d2742"),
 		"face": Color("5e2b40"), "face_d": Color("4f2335"), "trim": Color("2a1420"),
 		"base": Color("3c2619"), "base_h": Color("6b4a2e"),
 	},
 	"cellar": {
-		"style": "brick",
+		"wstyle": "brick", "fstyle": "stone",
 		"floor_a": Color("4a505c"), "floor_b": Color("434956"), "line": Color("343945"),
 		"top": Color("13161c"), "rim": Color("2a2f3a"),
 		"face": Color("59627a"), "face_d": Color("3f485c"), "trim": Color("262b36"),
 		"base": Color("353c4c"), "base_h": Color("6a7388"),
+	},
+	"adobe": {
+		"wstyle": "adobe", "fstyle": "stone",
+		"floor_a": Color("a8613c"), "floor_b": Color("9c5835"), "line": Color("7a4329"),
+		"top": Color("2a1a14"), "rim": Color("4a3226"),
+		"face": Color("d9b27a"), "face_d": Color("c49a60"), "trim": Color("5b3a24"),
+		"base": Color("3a6ea5"), "base_h": Color("5b8fc7"),
 	},
 }
 
@@ -38,6 +45,12 @@ func _draw() -> void:
 				"D":
 					_wall(P, x, y, px, py)
 					_door(px, py)
+				"G":
+					_floor(P, x, y, px, py)
+					_bars(px, py, false)
+				"B":
+					_floor(P, x, y, px, py)
+					_bars(px, py, true)
 				"o":
 					_floor(P, x, y, px, py)
 					_open_door(px, py)
@@ -53,7 +66,7 @@ func _draw() -> void:
 func _floor(P: Dictionary, x: int, y: int, px: int, py: int) -> void:
 	draw_rect(Rect2(px, py, T, T), P["floor_a"] if (x + y) % 2 == 0 else P["floor_b"])
 	var line: Color = P["line"]
-	if P["style"] == "paper":
+	if P["fstyle"] == "planks":
 		draw_rect(Rect2(px, py + 5, T, 1), line)
 		draw_rect(Rect2(px, py + 11, T, 1), line)
 		var o := ((x * 7 + y * 3) % 4) * 4
@@ -78,7 +91,6 @@ func _fragile(P: Dictionary, x: int, y: int, px: int, py: int) -> void:
 		_hole(px, py)
 		return
 	_floor(P, x, y, px, py)
-	# pregos antigos: uma pista sutil de que este piso é podre
 	draw_rect(Rect2(px + 2, py + 2, 1, 1), Color(0, 0, 0, 0.35))
 	draw_rect(Rect2(px + 13, py + 9, 1, 1), Color(0, 0, 0, 0.35))
 	if t >= 0.0:
@@ -104,7 +116,6 @@ func _hole(px: int, py: int) -> void:
 func _wall(P: Dictionary, x: int, y: int, px: int, py: int) -> void:
 	var below: String = level.cell_at(x, y + 1)
 	if below == "#":
-		# topo da parede (visto de cima)
 		draw_rect(Rect2(px, py, T, T), P["top"])
 		if level.cell_at(x, y - 1) != "#":
 			draw_rect(Rect2(px, py, T, 2), P["rim"])
@@ -113,26 +124,42 @@ func _wall(P: Dictionary, x: int, y: int, px: int, py: int) -> void:
 		if level.cell_at(x + 1, y) != "#":
 			draw_rect(Rect2(px + T - 2, py, 2, T), P["rim"])
 		return
-	# face frontal da parede
 	draw_rect(Rect2(px, py, T, T), P["face"])
 	var fd: Color = P["face_d"]
 	var trim: Color = P["trim"]
 	var hsh := (x * 7 + y * 13) % 11
-	if P["style"] == "paper":
+	var ws: String = P["wstyle"]
+	if ws == "paper":
 		for i in range(4):
 			draw_rect(Rect2(px + i * 4 + 1, py + 2, 1, 10), fd)
 		draw_rect(Rect2(px, py, T, 2), trim)
 		draw_rect(Rect2(px, py + 12, T, 4), P["base"])
 		draw_rect(Rect2(px, py + 12, T, 1), P["base_h"])
-		if hsh == 0:      # janela com luar
+		if hsh == 0:
 			draw_rect(Rect2(px + 3, py + 2, 10, 9), trim)
 			draw_rect(Rect2(px + 4, py + 3, 8, 7), Color("27406b"))
 			draw_rect(Rect2(px + 4, py + 3, 8, 3), Color("3a5c94"))
 			draw_rect(Rect2(px + 7, py + 3, 2, 7), trim)
-		elif hsh == 5:    # quadro
+		elif hsh == 5:
 			draw_rect(Rect2(px + 3, py + 3, 10, 7), Color("c9a45c"))
 			draw_rect(Rect2(px + 4, py + 4, 8, 5), Color("2b3a2f"))
 			draw_rect(Rect2(px + 6, py + 5, 3, 3), Color("7a8a6a"))
+	elif ws == "adobe":
+		# reboco caiado com barra azul colonial
+		draw_rect(Rect2(px, py, T, 2), trim)
+		draw_rect(Rect2(px + 2 + hsh % 5, py + 4, 4, 1), fd)
+		draw_rect(Rect2(px + 8, py + 8 - hsh % 3, 5, 1), fd)
+		draw_rect(Rect2(px, py + 11, T, 5), P["base"])
+		draw_rect(Rect2(px, py + 11, T, 1), P["base_h"])
+		if hsh == 0:
+			draw_rect(Rect2(px + 3, py + 2, 10, 9), trim)
+			draw_rect(Rect2(px + 4, py + 3, 4, 7), Color("8a5a2b"))
+			draw_rect(Rect2(px + 8, py + 3, 4, 7), Color("8a5a2b"))
+			draw_rect(Rect2(px + 7, py + 3, 2, 7), Color("20120a"))
+		elif hsh == 6:
+			draw_rect(Rect2(px + 5, py + 3, 6, 7), trim)
+			draw_rect(Rect2(px + 6, py + 4, 4, 5), Color("f2d27a"))
+			draw_rect(Rect2(px + 7, py + 5, 2, 3), Color("ffb347"))
 	else:
 		draw_rect(Rect2(px, py + 5, T, 1), fd)
 		draw_rect(Rect2(px, py + 10, T, 1), fd)
@@ -143,10 +170,8 @@ func _wall(P: Dictionary, x: int, y: int, px: int, py: int) -> void:
 		draw_rect(Rect2(px, py, T, 1), trim)
 		draw_rect(Rect2(px, py + 13, T, 3), P["base"])
 		draw_rect(Rect2(px, py + 13, T, 1), P["base_h"])
-		if hsh == 3:      # tocha
+		if hsh == 3:
 			draw_rect(Rect2(px + 7, py + 5, 2, 6), Color("4a3a2a"))
-			draw_rect(Rect2(px + 6, py + 2, 4, 4), Color("ffb347"))
-			draw_rect(Rect2(px + 7, py + 1, 2, 2), Color("ffe08a"))
 
 func _door(px: int, py: int) -> void:
 	draw_rect(Rect2(px + 1, py, 14, 16), Color("2a1810"))
@@ -155,6 +180,19 @@ func _door(px: int, py: int) -> void:
 	draw_rect(Rect2(px + 4, py + 9, 8, 5), Color("a56e37"))
 	draw_rect(Rect2(px + 10, py + 7, 3, 3), Color("f2c94c"))
 	draw_rect(Rect2(px + 11, py + 8, 1, 1), Color("2a1810"))
+
+func _bars(px: int, py: int, locked: bool) -> void:
+	var iron := Color("2a2f3a")
+	var hi := Color("5a6274")
+	draw_rect(Rect2(px, py, T, 2), iron)
+	draw_rect(Rect2(px, py + T - 2, T, 2), iron)
+	for i in range(3):
+		draw_rect(Rect2(px + 2 + i * 5, py, 2, T), iron)
+		draw_rect(Rect2(px + 2 + i * 5, py, 1, T), hi)
+	if locked:
+		draw_rect(Rect2(px, py + 7, T, 2), iron)
+		draw_rect(Rect2(px + 6, py + 6, 4, 5), Color("f2c94c"))
+		draw_rect(Rect2(px + 7, py + 8, 2, 1), Color("2a1810"))
 
 func _open_door(px: int, py: int) -> void:
 	draw_rect(Rect2(px, py, 2, T), Color("2a1810"))

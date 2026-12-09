@@ -1,21 +1,23 @@
 class_name Monster
 extends Node2D
-## Capanga do Lampião (cangaceiro) com IA de patrulha, visão em cone, audição e perseguição.
+## Capanga do Lampião (cangaceiro) com IA de patrulha, visão em cone, audição,
+## perseguição, tiros, e reação a corpos (alarme geral).
 ##
 ## PATROL      -> segue a rota de pontos
-## INVESTIGATE -> ouviu barulho (jogador correndo): vai até lá e olha em volta
-## CHASE       -> viu o jogador por tempo suficiente: persegue (use E para sumir de vista!)
-## SEARCH      -> perdeu o jogador de vista: vai ao último lugar visto e procura
+## INVESTIGATE -> ouviu barulho (corrida/tiro): vai até lá e olha em volta
+## CHASE       -> viu o jogador por tempo suficiente: persegue (e atira, se armado)
+## SEARCH      -> perdeu o jogador de vista (ou ouviu o alarme): procura
 
 enum S { PATROL, INVESTIGATE, CHASE, SEARCH }
 
 const VISION := 82.0            # alcance da visão (px)
 const HALF_FOV := 0.62          # metade do ângulo do cone (rad) ~ 35 graus
-const CLOSE_RANGE := 13.0       # abaixo disso ele "sente" o jogador mesmo de costas
+const CLOSE_RANGE := 13.0       # perto assim ele "sente" você (se estiver na frente ou correndo)
 const NOISE_RADIUS := 62.0      # raio em que ouve o jogador correndo
 const PATROL_SPEED := 24.0
 const INVESTIGATE_SPEED := 38.0
 const CHASE_SPEED := 58.0
+const SHOOT_RANGE := 105.0
 
 var level
 var speed_mult := 1.0
@@ -38,43 +40,126 @@ var lose_t := 0.0
 var search_t := 0.0
 var anim := 0.0
 var moving := false
+# combate
+var armed := false          # atira (e usa gibão grosso: 3 tiros para matar)
+var thick := false
+var hp := 3
+var shoot_t := 1.0
+var melee_cd := 0.0
+var hit_flash := 0.0
+var alarm_icon_t := 0.0
+# controlado por script (o guarda da cela)
+var held := false              # sendo estrangulado: não faz mais nada
+var scripted := false
+var face_target := 0.0
+# física e animação
+var body_area: Area2D        # camada 3 "inimigos" (contato corpo a corpo com o jogador)
+var sprite: CharSprite       # AnimatedSprite2D com a spritesheet assets/sprites/capanga.png
 
 func _ready() -> void:
 	position = pos.round()
 	anim = randf() * 10.0
+	body_area = PhysUtil.area(Game.L_ENEMY, Game.L_PLAYER, 7.0)
+	body_area.name = "Corpo"
+	add_child(body_area)
+	sprite = CharSprite.new()
+	sprite.name = "Sprite"
+	sprite.setup("capanga")
+	add_child(sprite)
+
+func vision() -> float:
+	return VISION * level.vision_mult()
 
 func tick(delta: float) -> void:
 	anim += delta
+	melee_cd = maxf(0.0, melee_cd - delta)
+	alarm_icon_t = maxf(0.0, alarm_icon_t - delta)
+	hit_flash = maxf(0.0, hit_flash - delta)
+	modulate = Color(1.8, 0.5, 0.5) if hit_flash > 0.0 else Color.WHITE
+	if held:
+		sees = false
+		moving = false
+		_update_anim()
+		position = pos.round()
+		queue_redraw()
+		return
 	var before := pos
-	_perceive(delta)
-	if sees and state != S.CHASE:
-		# desconfiado: para e encara o jogador enquanto a barra de atenção enche
-		var to: Vector2 = level.player.pos - pos
-		facing = lerp_angle(facing, to.angle(), clampf(10.0 * delta, 0.0, 1.0))
+	if scripted:
+		sees = false
+		_tick_scripted(delta)
 	else:
-		match state:
-			S.PATROL:
-				_patrol(delta)
-			S.INVESTIGATE:
-				_investigate(delta)
-			S.CHASE:
-				_chase(delta)
-			S.SEARCH:
-				_search(delta)
+		_perceive(delta)
+		if sees and state != S.CHASE:
+			# desconfiado: para e encara o jogador enquanto a barra de atenção enche
+			var to: Vector2 = level.player.pos - pos
+			facing = lerp_angle(facing, to.angle(), clampf(10.0 * delta, 0.0, 1.0))
+		else:
+			match state:
+				S.PATROL:
+					_patrol(delta)
+				S.INVESTIGATE:
+					_investigate(delta)
+				S.CHASE:
+					_chase(delta)
+				S.SEARCH:
+					_search(delta)
 	moving = pos.distance_to(before) > 0.02
+	_update_anim()
 	position = pos.round()
 	queue_redraw()
+
+## Escolhe a animação na spritesheet: variante = estilo (0 leve / 3 gibão grosso) + estado
+## (0 normal, 1 alerta/procurando, 2 perseguindo); animação = idle, walk ou run; direção = 0 a 3.
+func _update_anim() -> void:
+	var want := "idle"
+	if moving:
+		want = "run" if state == S.CHASE else "walk"
+	var st := 0
+	if state == S.CHASE:
+		st = 2
+	elif state == S.INVESTIGATE or state == S.SEARCH:
+		st = 1
+	sprite.play_anim((3 if thick else 0) + st, want, _dir_index())
+
+func _tick_scripted(delta: float) -> void:
+	if path_idx < path.size():
+		_follow(PATROL_SPEED * 1.1 * speed_mult, delta)
+	else:
+		facing = lerp_angle(facing, face_target, clampf(6.0 * delta, 0.0, 1.0))
+
+# ---------------------------------------------------------------- dano / alarme
+func take_hit() -> void:
+	hp -= 1
+	hit_flash = 0.15
+	Game.sfx("hurt")
+	if hp <= 0:
+		level.kill_monster(self, false)
+		return
+	if state != S.CHASE:
+		_start_chase()
+
+func on_alarm(p: Vector2) -> void:
+	if scripted or state == S.CHASE:
+		return
+	state = S.SEARCH
+	last_seen = p
+	search_t = 9.0
+	awareness = 0.0
+	alarm_icon_t = 2.0
+	_set_path(p)
 
 # ---------------------------------------------------------------- percepção
 func _perceive(delta: float) -> void:
 	var p = level.player
 	sees = false
 	var d := 9999.0
+	var vis := vision()
 	if not p.hiding and not p.falling:
 		var to: Vector2 = p.pos - pos
 		d = to.length()
-		if d <= VISION:
-			var in_cone := d < CLOSE_RANGE or absf(angle_difference(facing, to.angle())) <= HALF_FOV
+		if d <= vis:
+			var ang := absf(angle_difference(facing, to.angle()))
+			var in_cone: bool = ang <= HALF_FOV or (d < CLOSE_RANGE and (ang <= 1.9 or p.running))
 			if in_cone and level.line_of_sight(pos, p.pos):
 				sees = true
 		if p.is_noisy() and state != S.CHASE:
@@ -85,6 +170,18 @@ func _perceive(delta: float) -> void:
 					target = p.pos
 					wait = 0.0
 					_set_path(target)
+	# achou um corpo? dispara o alarme geral
+	for c in level.corpses:
+		if c.found:
+			continue
+		var dc := pos.distance_to(c.pos)
+		if dc > vis:
+			continue
+		var angc := absf(angle_difference(facing, (c.pos - pos).angle()))
+		if (angc <= HALF_FOV or dc < CLOSE_RANGE) and level.line_of_sight(pos, c.pos):
+			c.found = true
+			level.raise_alarm(c.pos, self)
+			break
 	if sees:
 		last_seen = p.pos
 		if state == S.CHASE:
@@ -92,9 +189,11 @@ func _perceive(delta: float) -> void:
 			target = p.pos
 			lose_t = 0.0
 		else:
-			var k := clampf(1.0 - d / VISION, 0.0, 1.0)
+			var k := clampf(1.0 - d / vis, 0.0, 1.0)
 			var rate := lerpf(0.9, 2.8, k)
 			if p.running:
+				rate *= 1.5
+			if level.alarm_t > 0.0:
 				rate *= 1.5
 			awareness += rate * delta
 			if awareness >= 1.0:
@@ -108,6 +207,7 @@ func _start_chase() -> void:
 	target = level.player.pos
 	lose_t = 0.0
 	repath_t = 0.0
+	shoot_t = 0.8
 	Game.sfx("alert")
 
 func _start_search() -> void:
@@ -177,7 +277,16 @@ func _chase(delta: float) -> void:
 	if not sees:
 		lose_t += delta
 	repath_t -= delta
-	var direct: bool = sees and pos.distance_to(p.pos) < 26.0 and level.line_clear(pos, p.pos)
+	var dist := pos.distance_to(p.pos)
+	if armed and sees and dist < SHOOT_RANGE and level.line_of_sight(pos, p.pos):
+		facing = lerp_angle(facing, (p.pos - pos).angle(), clampf(12.0 * delta, 0.0, 1.0))
+		shoot_t -= delta
+		if shoot_t <= 0.0:
+			shoot_t = randf_range(1.2, 1.8)
+			level.monster_shoot(self)
+		if dist < 55.0:
+			return      # para e atira
+	var direct: bool = sees and dist < 26.0 and level.line_clear(pos, p.pos)
 	if direct:
 		var dir: Vector2 = (p.pos - pos).normalized()
 		pos += dir * CHASE_SPEED * speed_mult * delta
@@ -208,96 +317,19 @@ func _dir_index() -> int:
 	return 0 if sn > 0.0 else 1
 
 func _draw() -> void:
-	var dir := _dir_index()
-	var chase := state == S.CHASE
-	var step := 0
-	if moving:
-		step = int(anim * (10.0 if chase else 6.0)) % 2
-	var b := -1 if (moving and step == 1) else 0
-	var ox := 1 if (chase and int(anim * 30.0) % 2 == 0) else 0
-	var lens := Color("1b1020")
-	if state == S.INVESTIGATE or state == S.SEARCH:
-		lens = Color("ff9f43")
-	elif chase:
-		lens = Color("ff3b3b")
-	var skin := Color("c98f62")
-	var khaki := Color("a98a52")
-	var khaki_d := Color("7d6338")
-	var leather := Color("6b3f1d")
-	var leather_l := Color("94602f")
-	var gold := Color("f2c94c")
-	var boot := Color("3a2414")
-	var gun := Color("2a2a30")
-	var wood := Color("5a3a1e")
+	var chase := state == S.CHASE      # o corpo é o AnimatedSprite2D; aqui ficam mira e ícones
 
-	draw_rect(Rect2(-6, -1, 12, 3), Color(0, 0, 0, 0.4))
-	# pernas e botas
-	var ll := 1 if (moving and step == 0) else 0
-	var lr := 1 if (moving and step == 1) else 0
-	draw_rect(Rect2(-3 + ox, -6, 2, 6 - ll), khaki_d)
-	draw_rect(Rect2(1 + ox, -6, 2, 6 - lr), khaki_d)
-	draw_rect(Rect2(-3 + ox, -2 - ll, 2, 2), boot)
-	draw_rect(Rect2(1 + ox, -2 - lr, 2, 2), boot)
-	# camisa, cinto e braços
-	draw_rect(Rect2(-5 + ox, -13 + b, 10, 8), khaki)
-	draw_rect(Rect2(-5 + ox, -6 + b, 10, 1), leather)
-	draw_rect(Rect2(-1 + ox, -6 + b, 2, 1), gold)
-	draw_rect(Rect2(-6 + ox, -12 + b, 1, 6), khaki_d)
-	draw_rect(Rect2(5 + ox, -12 + b, 1, 6), khaki_d)
-	# cartucheira cruzada no peito
-	for k in range(7):
-		draw_rect(Rect2(-4 + k + ox, -12 + k + b, 1, 1), leather)
-		if k % 2 == 0:
-			draw_rect(Rect2(-4 + k + ox, -11 + k + b, 1, 1), gold)
-		if dir == 1:
-			draw_rect(Rect2(3 - k + ox, -12 + k + b, 1, 1), leather)
-	# cabeça, lenço e rosto
-	draw_rect(Rect2(-3 + ox, -18 + b, 6, 5), skin)
-	draw_rect(Rect2(-3 + ox, -13 + b, 6, 1), Color("b23a3a"))
-	match dir:
-		0:
-			draw_rect(Rect2(-3 + ox, -16 + b, 2, 2), lens)     # óculos redondos
-			draw_rect(Rect2(1 + ox, -16 + b, 2, 2), lens)
-			draw_rect(Rect2(-1 + ox, -16 + b, 2, 1), khaki_d)
-			draw_rect(Rect2(-2 + ox, -14 + b, 4, 1), Color("2a1a10"))   # bigode
-			if chase:
-				draw_rect(Rect2(-1 + ox, -13 + b, 2, 1), Color("3a0c0c"))
-		1:
-			draw_rect(Rect2(-3 + ox, -18 + b, 6, 5), Color("3a2414"))
-		2:
-			draw_rect(Rect2(-3 + ox, -16 + b, 2, 2), lens)
-			draw_rect(Rect2(-3 + ox, -14 + b, 2, 1), Color("2a1a10"))
-		3:
-			draw_rect(Rect2(1 + ox, -16 + b, 2, 2), lens)
-			draw_rect(Rect2(1 + ox, -14 + b, 2, 1), Color("2a1a10"))
-	# chapéu de couro de aba virada (meia-lua) com estrela dourada
-	draw_rect(Rect2(-7 + ox, -20 + b, 14, 2), leather)
-	draw_rect(Rect2(-4 + ox, -24 + b, 8, 5), leather)
-	draw_rect(Rect2(-8 + ox, -23 + b, 2, 4), leather)
-	draw_rect(Rect2(6 + ox, -23 + b, 2, 4), leather)
-	draw_rect(Rect2(-4 + ox, -24 + b, 8, 1), leather_l)
-	draw_rect(Rect2(-5 + ox, -20 + b, 1, 1), gold)
-	draw_rect(Rect2(4 + ox, -20 + b, 1, 1), gold)
-	if dir != 1:
-		draw_rect(Rect2(-1 + ox, -23 + b, 2, 2), gold)
-	# rifle
-	match dir:
-		0:
-			draw_rect(Rect2(6 + ox, -15 + b, 1, 13), gun)
-			draw_rect(Rect2(5 + ox, -4 + b, 3, 3), wood)
-		1:
-			draw_rect(Rect2(-7 + ox, -15 + b, 1, 13), gun)
-			draw_rect(Rect2(-8 + ox, -4 + b, 3, 3), wood)
-		2:
-			draw_rect(Rect2(-12 + ox, -9 + b, 10, 1), gun)
-			draw_rect(Rect2(-3 + ox, -8 + b, 3, 2), wood)
-		3:
-			draw_rect(Rect2(2 + ox, -9 + b, 10, 1), gun)
-			draw_rect(Rect2(0 + ox, -8 + b, 3, 2), wood)
+	# mira laser: aviso de que o tiro vem aí
+	if armed and chase and sees and shoot_t < 0.45:
+		var to: Vector2 = level.player.pos - pos
+		var a := Vector2(0, -9)
+		draw_line(a, a + to.normalized() * minf(to.length(), 70.0), Color(1, 0.25, 0.25, 0.55), 1.0)
 
 	# ícones de estado (acima do chapéu)
 	if chase:
 		PixelFont.draw(self, "!", Vector2(-4, -41), Color("ff3b3b"), 3)
+	elif alarm_icon_t > 0.0:
+		PixelFont.draw(self, "!", Vector2(-4, -41), Color("ff9f43"), 3)
 	elif awareness > 0.05:
 		PixelFont.draw(self, "?", Vector2(-4, -41), Color("ffd23f"), 3)
 		draw_rect(Rect2(-7, -26, 14, 2), Color(0, 0, 0, 0.7))

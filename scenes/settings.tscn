@@ -1,0 +1,54 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/scenes/settings_scene.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/pixel_button.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/pixel_slider.gd" id="3"]
+
+[node name="Settings" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="Master" type="HSlider" parent="."]
+script = ExtResource("3")
+layout_mode = 0
+offset_left = 14.0
+offset_top = 46.0
+offset_right = 224.0
+offset_bottom = 58.0
+focus_mode = 2
+label = "GERAL"
+
+[node name="Music" type="HSlider" parent="."]
+script = ExtResource("3")
+layout_mode = 0
+offset_left = 14.0
+offset_top = 62.0
+offset_right = 224.0
+offset_bottom = 74.0
+focus_mode = 2
+label = "MÚSICA"
+
+[node name="Sfx" type="HSlider" parent="."]
+script = ExtResource("3")
+layout_mode = 0
+offset_left = 14.0
+offset_top = 78.0
+offset_right = 224.0
+offset_bottom = 90.0
+focus_mode = 2
+label = "EFEITOS"
+
+[node name="Back" type="Button" parent="."]
+script = ExtResource("2")
+layout_mode = 0
+offset_left = 8.0
+offset_top = 140.0
+offset_right = 88.0
+offset_bottom = 152.0
+focus_mode = 2
+label = "VOLTAR"

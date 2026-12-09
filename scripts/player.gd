@@ -1,6 +1,6 @@
 class_name Player
 extends Node2D
-## O jogador: anda, corre (faz barulho) e se esconde embaixo de móveis.
+## O jogador: anda, corre (faz barulho), se esconde, leva tiros e atira.
 ## `pos` é o ponto dos pés, em pixels do mundo.
 
 const WALK := 46.0
@@ -9,6 +9,7 @@ const RUN := 76.0
 var level
 var pos := Vector2.ZERO
 var facing := 0            # 0 baixo, 1 cima, 2 esquerda, 3 direita
+var aim := Vector2.DOWN
 var moving := false
 var running := false
 var hiding := false
@@ -19,9 +20,27 @@ var falling := false
 var fall_t := 0.0
 var drop := 0.0            # animação de aterrissagem (altura em px)
 var anim := 0.0
+# combate
+var max_hp := 3.0
+var hp := 3.0
+var invuln := 0.0
+var has_gun := false
+var has_knife := false
+var shoot_cd := 0.0
+var flash_t := 0.0
+# física e animação
+var hurtbox: Area2D          # camada 2 "jogador" (detecta itens; é alvo dos tiros)
+var sprite: CharSprite       # AnimatedSprite2D com a spritesheet assets/sprites/player.png
 
 func _ready() -> void:
 	position = pos.round()
+	hurtbox = PhysUtil.area(Game.L_PLAYER, Game.L_ITEM, 5.0)
+	hurtbox.name = "Hurtbox"
+	add_child(hurtbox)
+	sprite = CharSprite.new()
+	sprite.name = "Sprite"
+	sprite.setup("player")
+	add_child(sprite)
 
 func hitbox(p: Vector2) -> Rect2:
 	return Rect2(p.x - 4.0, p.y - 3.0, 8.0, 6.0)
@@ -31,6 +50,10 @@ func is_noisy() -> bool:
 
 func tick(delta: float) -> void:
 	anim += delta
+	invuln = maxf(0.0, invuln - delta)
+	shoot_cd = maxf(0.0, shoot_cd - delta)
+	flash_t = maxf(0.0, flash_t - delta)
+	modulate.a = 0.35 if (invuln > 0.0 and int(anim * 20.0) % 2 == 0) else 1.0
 	if falling:
 		fall_t += delta
 	elif drop > 0.0:
@@ -42,6 +65,18 @@ func tick(delta: float) -> void:
 	else:
 		moving = false
 		running = false
+	var want := "idle"
+	if moving:
+		want = "run" if running else "walk"
+	sprite.play_anim(1 if has_gun else 0, want, facing)
+	sprite.visible = not hiding
+	var sc := 1.0
+	var yo := -drop
+	if falling:
+		sc = maxf(0.05, 1.0 - fall_t / 0.9)
+		yo += fall_t * 12.0
+	sprite.scale = Vector2(sc, sc)
+	sprite.position = Vector2(0, yo)
 	position = pos.round()
 	queue_redraw()
 
@@ -51,6 +86,7 @@ func _move(delta: float) -> void:
 	running = moving and Input.is_action_pressed("run")
 	if not moving:
 		return
+	aim = dir.normalized()
 	var spd := RUN if running else WALK
 	var v := dir * spd * delta
 	var np := pos + Vector2(v.x, 0.0)
@@ -106,64 +142,7 @@ func leave_hide() -> void:
 func _draw() -> void:
 	if hiding:
 		return
-	draw_rect(Rect2(-4, -1, 8, 3), Color(0, 0, 0, 0.35))      # sombra no chão
-	var sc := 1.0
-	var yo := -drop
-	if falling:
-		sc = maxf(0.05, 1.0 - fall_t / 0.9)
-		yo += fall_t * 12.0
-	draw_set_transform(Vector2(0, yo), 0.0, Vector2(sc, sc))
-
-	var step := 0
-	if moving:
-		step = int(anim * (12.0 if running else 8.0)) % 2
-	var lift_l := 1 if (moving and step == 0) else 0
-	var lift_r := 1 if (moving and step == 1) else 0
-	var pants := Color("2b2a3d")
-	var shoe := Color("15121c")
-	var coat := Color("3a78ad")
-	var coat_d := Color("285a85")
-	var skin := Color("f1c9a5")
-	var hair := Color("4b2d1c")
-	var dark := Color("1b1020")
-
-	# pernas
-	draw_rect(Rect2(-3, -4, 2, 4 - lift_l), pants)
-	draw_rect(Rect2(1, -4, 2, 4 - lift_r), pants)
-	draw_rect(Rect2(-3, -1 - lift_l, 2, 1), shoe)
-	draw_rect(Rect2(1, -1 - lift_r, 2, 1), shoe)
-	# casaco
-	draw_rect(Rect2(-4, -10, 8, 7), coat)
-	draw_rect(Rect2(-4, -5, 8, 1), coat_d)
-	draw_rect(Rect2(-5, -9, 1, 5), coat_d)
-	draw_rect(Rect2(4, -9, 1, 5), coat_d)
-	# cabeça
-	draw_rect(Rect2(-3, -15, 6, 6), skin)
-	match facing:
-		0:
-			draw_rect(Rect2(-3, -16, 6, 2), hair)
-			draw_rect(Rect2(-4, -15, 1, 3), hair)
-			draw_rect(Rect2(3, -15, 1, 3), hair)
-			draw_rect(Rect2(-2, -12, 1, 2), dark)
-			draw_rect(Rect2(1, -12, 1, 2), dark)
-		1:
-			draw_rect(Rect2(-4, -16, 8, 7), hair)
-		2:
-			draw_rect(Rect2(-3, -16, 6, 2), hair)
-			draw_rect(Rect2(0, -15, 4, 5), hair)
-			draw_rect(Rect2(-2, -12, 1, 2), dark)
-		3:
-			draw_rect(Rect2(-3, -16, 6, 2), hair)
-			draw_rect(Rect2(-4, -15, 4, 5), hair)
-			draw_rect(Rect2(1, -12, 1, 2), dark)
-	# lanterninha na mão
-	var lx := 5
-	var ly := -6
-	match facing:
-		1:
-			lx = -7
-		2:
-			lx = -8
-	draw_rect(Rect2(lx, ly, 3, 3), Color("ffd966"))
-	draw_rect(Rect2(lx + 1, ly - 1, 1, 1), Color("8a6a1c"))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	draw_rect(Rect2(-4, -1, 8, 3), Color(0, 0, 0, 0.35))      # sombra no chão (o corpo é o AnimatedSprite2D)
+	if flash_t > 0.0:
+		var f := aim * 9.0
+		draw_rect(Rect2(f.x - 1, f.y - 10 - drop, 3, 3), Color("fff2a0"))

@@ -1,6 +1,6 @@
 class_name Overlay
 extends Node2D
-## Camada entre o chão e os objetos: cones de visão dos capangas, anel de barulho e a chave.
+## Camada entre o chão e os objetos: cones de visão, anel de barulho, a chave e os itens do chão.
 
 var level
 
@@ -30,17 +30,24 @@ func _draw() -> void:
 		var bob := sin(level.time * 3.0) * 1.5
 		draw_circle(kp + Vector2(0, -3), 8.0 + sin(level.time * 5.0), Color(1.0, 0.85, 0.3, 0.12))
 		draw_key(self, kp + Vector2(0, bob))
+	for pk in level.pickups:
+		if pk["taken"]:
+			continue
+		draw_set_transform(pk["pos"], 0.0, Vector2.ONE)
+		Art.pickup(self, pk["kind"], level.time)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _cone(m) -> void:
+	var vis: float = m.vision()
 	var pts := PackedVector2Array()
 	pts.append(m.pos)
 	var n := 12
 	for i in range(n + 1):
 		var a: float = m.facing - Monster.HALF_FOV + (2.0 * Monster.HALF_FOV) * float(i) / float(n)
 		var dir := Vector2.from_angle(a)
-		var dist := Monster.VISION
+		var dist := vis
 		var t := 4.0
-		while t <= Monster.VISION:
+		while t <= vis:
 			if level.is_opaque_at(m.pos + dir * t):
 				dist = maxf(t - 4.0, 3.0)
 				break

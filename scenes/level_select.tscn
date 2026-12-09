@@ -1,0 +1,73 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/scenes/level_select_scene.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/pixel_button.gd" id="2"]
+
+[node name="Level_select" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="Lv0" type="Button" parent="."]
+script = ExtResource("2")
+layout_mode = 0
+offset_left = 30.0
+offset_top = 44.0
+offset_right = 210.0
+offset_bottom = 56.0
+focus_mode = 2
+label = "ANDAR 1"
+
+[node name="Lv1" type="Button" parent="."]
+script = ExtResource("2")
+layout_mode = 0
+offset_left = 30.0
+offset_top = 60.0
+offset_right = 210.0
+offset_bottom = 72.0
+focus_mode = 2
+label = "ANDAR 2"
+
+[node name="Lv2" type="Button" parent="."]
+script = ExtResource("2")
+layout_mode = 0
+offset_left = 30.0
+offset_top = 76.0
+offset_right = 210.0
+offset_bottom = 88.0
+focus_mode = 2
+label = "ANDAR 3"
+
+[node name="Lv3" type="Button" parent="."]
+script = ExtResource("2")
+layout_mode = 0
+offset_left = 30.0
+offset_top = 92.0
+offset_right = 210.0
+offset_bottom = 104.0
+focus_mode = 2
+label = "ANDAR 4"
+
+[node name="Lv4" type="Button" parent="."]
+script = ExtResource("2")
+layout_mode = 0
+offset_left = 30.0
+offset_top = 108.0
+offset_right = 210.0
+offset_bottom = 120.0
+focus_mode = 2
+label = "ANDAR 5"
+
+[node name="Back" type="Button" parent="."]
+script = ExtResource("2")
+layout_mode = 0
+offset_left = 8.0
+offset_top = 140.0
+offset_right = 88.0
+offset_bottom = 152.0
+focus_mode = 2
+label = "VOLTAR"

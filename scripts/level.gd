@@ -1,16 +1,22 @@
 class_name Level
 extends Node2D
-## Uma fase completa: mapa, colisão, jogador, capangas, móveis, escuridão e HUD.
+## Uma fase completa: mapa, colisão, jogador, capangas, móveis, itens, combate, alarme,
+## escuridão e HUD. As fases com mecânicas próprias (a cela) herdam desta classe.
 
 signal fell_to_next        # o chão quebrou e o jogador caiu
-signal reached_exit        # chegou à saída (fim da demo)
-signal retry_requested     # jogador pediu para tentar de novo depois de ser pego
+signal reached_exit        # chegou à saída da fase
+signal defeated            # o jogador foi pego / ficou sem vida (vai para a cena de derrota)
 
-enum St { PLAY, COLLAPSE, CAUGHT, DONE }
+enum St { PLAY, COLLAPSE, CAUGHT, DONE, READ }
 
 const T := 16
 const SCREEN := Vector2(240, 160)
 const CRACK_TIME := 1.6
+
+const HEAL := {"medkit": 1.0, "cuscuz": 0.5, "queijo": 0.5, "tapioca": 0.5,
+	"rapadura": 0.5, "pacoca": 0.5, "carne": 0.5}
+const NAMES := {"medkit": "KIT MÉDICO", "cuscuz": "CUSCUZ", "queijo": "QUEIJO COALHO",
+	"tapioca": "TAPIOCA", "rapadura": "RAPADURA", "pacoca": "PAÇOCA", "carne": "CARNE DE SOL"}
 
 const DARK_SHADER := """
 shader_type canvas_item;
@@ -40,6 +46,12 @@ var overlay: Overlay
 var player: Player
 var monsters: Array = []
 var furniture: Array = []
+var bullets: Array = []
+var wall_body: StaticBody2D
+var door_bodies := {}
+var key_area: Area2D
+var corpses: Array = []
+var pickups: Array = []
 var darkness_mat: ShaderMaterial
 var hud: Hud
 
@@ -56,16 +68,48 @@ var card_t := 3.2
 var hint_shown := false
 var shake := 0.0
 var chasers := 0
+var alarm_t := 0.0
+var flash_t := 0.0
+var heal_msg_t := 0.0
 var collapse_t := -1.0
 var break_times := {}
 var player_break := 0.0
 var fall_sent := false
 var caught_t := 0.0
+var read_pages: Array = []
+var read_idx := 0
+var read_lock := 0.0
+var strangle_time := 2.5        # segundos segurando E para estrangular
+var strangle_target = null
+var strangle_t := 0.0
+var strangle_noise_t := 0.0
 
 func setup(d: LevelData, land: bool = false) -> void:
 	data = d
 	landing = land
 
+# ======================================================== ganchos p/ subclasses
+func _extra_ready() -> void:
+	pass
+
+func _extra_tick(_delta: float) -> void:
+	pass
+
+## Devolve true se tratou a interação (e já definiu o `prompt`).
+func _extra_interactions(_press: bool) -> bool:
+	return false
+
+func on_monster_killed(_m) -> void:
+	pass
+
+func objective() -> String:
+	if not has_key:
+		return data.obj_key
+	if not door_open:
+		return data.obj_door
+	return data.obj_exit
+
+# ============================================================== construção
 func _ready() -> void:
 	y_sort_enabled = true
 	cells = data.cells.duplicate()
@@ -81,6 +125,8 @@ func _ready() -> void:
 	overlay.level = self
 	overlay.z_index = -5
 	add_child(overlay)
+	_build_physics()
+	_spawn_torch_flames()
 
 	for o in data.objects:
 		var f := Furniture.new()
@@ -103,6 +149,8 @@ func _ready() -> void:
 		var m := Monster.new()
 		m.level = self
 		m.speed_mult = data.monster_speed
+		m.armed = data.combat
+		m.thick = data.combat
 		var route: Array[Vector2] = []
 		for c in md["route"]:
 			route.append(cell_center(nearest_free(Vector2i(c[0], c[1]))))
@@ -113,11 +161,21 @@ func _ready() -> void:
 		add_child(m)
 		monsters.append(m)
 
+	for pk in data.pickups:
+		_add_pickup(pk["kind"], cell_center(Vector2i(pk["x"], pk["y"])))
+
 	if data.key.x >= 0:
 		key_pos = cell_center(data.key)
+		key_area = PhysUtil.area(Game.L_ITEM, Game.L_PLAYER, 12.0)
+		key_area.position = key_pos
+		add_child(key_area)
+	if data.combat:
+		player.has_gun = Game.WEAPONS_ENABLED and Game.has_gun
+		player.has_knife = Game.WEAPONS_ENABLED and Game.has_knife
 	_build_screen_layers()
 	if landing:
 		player.drop = 90.0
+	_extra_ready()
 	_update_camera()
 	_update_darkness()
 
@@ -148,9 +206,9 @@ func _build_grids() -> void:
 	solid.resize(n)
 	opaque.resize(n)
 	for i in range(n):
-		var s := 1 if (cells[i] == "#" or cells[i] == "D") else 0
-		solid[i] = s
-		opaque[i] = s
+		var c := cells[i]
+		solid[i] = 1 if (c == "#" or c == "D" or c == "B" or c == "G") else 0
+		opaque[i] = 1 if (c == "#" or c == "D") else 0      # grades não bloqueiam a visão
 	for o in data.objects:
 		var tall: bool = o["type"] == "shelf" or o["type"] == "wardrobe"
 		for yy in range(o["y"], o["y"] + o["h"]):
@@ -247,28 +305,41 @@ func rect_dist(r: Rect2, p: Vector2) -> float:
 	var dy := maxf(maxf(r.position.y - p.y, 0.0), p.y - r.end.y)
 	return sqrt(dx * dx + dy * dy)
 
-# ======================================================================== loop
+func _dir_from(v: Vector2) -> int:
+	if absf(v.x) > absf(v.y):
+		return 3 if v.x > 0.0 else 2
+	return 0 if v.y > 0.0 else 1
+
+# ======================================================================== util
 func is_playing() -> bool:
 	return state == St.PLAY
 
 func is_caught() -> bool:
 	return state == St.CAUGHT
 
+func is_reading() -> bool:
+	return state == St.READ
+
+func vision_mult() -> float:
+	return 1.25 if alarm_t > 0.0 else 1.0
+
 func say(text: String, seconds: float = 3.0) -> void:
 	msg = text
 	msg_t = seconds
-
-func objective() -> String:
-	if not has_key:
-		return data.obj_key
-	if not door_open:
-		return data.obj_door
-	return data.obj_exit
 
 func on_landed() -> void:
 	Game.sfx("thud")
 	shake = 3.0
 
+func open_text(pages: Array) -> void:
+	read_pages = pages
+	read_idx = 0
+	read_lock = 0.3
+	state = St.READ
+	player.moving = false
+	player.running = false
+
+# ======================================================================== loop
 func _physics_process(delta: float) -> void:
 	time += delta
 	if card_t > 0.0:
@@ -276,8 +347,10 @@ func _physics_process(delta: float) -> void:
 	elif not hint_shown:
 		hint_shown = true
 		say(data.hint, 5.0)
-	if msg_t > 0.0:
-		msg_t -= delta
+	msg_t = maxf(0.0, msg_t - delta)
+	alarm_t = maxf(0.0, alarm_t - delta)
+	flash_t = maxf(0.0, flash_t - delta)
+	heal_msg_t = maxf(0.0, heal_msg_t - delta)
 	match state:
 		St.PLAY:
 			_play(delta)
@@ -285,6 +358,8 @@ func _physics_process(delta: float) -> void:
 			_collapse(delta)
 		St.CAUGHT:
 			_caught(delta)
+		St.READ:
+			_read(delta)
 	if state != St.COLLAPSE:
 		shake = maxf(0.0, shake - delta * 5.0)
 	_update_camera()
@@ -295,16 +370,107 @@ func _play(delta: float) -> void:
 	chasers = 0
 	for m in monsters:
 		m.tick(delta)
-		if m.state == Monster.S.CHASE:
+		if m.state == Monster.S.CHASE and not m.scripted:
 			chasers += 1
+	_extra_tick(delta)
+	_update_bullets(delta)
+	if data.combat:
+		_try_fire()
+	_update_pickups()
+	_strangle_tick(delta)
 	_interactions()
 	_check_catch()
 	if state == St.PLAY:
 		_check_tiles()
 
+func _read(delta: float) -> void:
+	read_lock -= delta
+	if read_lock <= 0.0 and Input.is_action_just_pressed("confirm"):
+		read_idx += 1
+		read_lock = 0.15
+		Game.sfx("blip")
+		if read_idx >= read_pages.size():
+			state = St.PLAY
+
+# ============================================================== interações
+func _stealth_target():
+	if not data.combat or player.hiding:
+		return null
+	var best = null
+	var bd := 19.0
+	for m in monsters:
+		if m.scripted or m.sees or m.state == Monster.S.CHASE or m.awareness > 0.5:
+			continue
+		var d: float = m.pos.distance_to(player.pos)
+		if d < bd:
+			bd = d
+			best = m
+	return best
+
+## Estrangular leva tempo: segure E por `strangle_time` segundos.
+## Soltar antes cancela (ele fica desconfiado); se outro capanga te enxergar, a cena é descoberta.
+func _begin_strangle(m) -> void:
+	strangle_target = m
+	strangle_t = 0.0
+	strangle_noise_t = 0.4
+	m.held = true
+	player.frozen = true
+	player.moving = false
+	player.running = false
+	player.facing = _dir_from(m.pos - player.pos)
+	Game.sfx("hide")
+
+func _cancel_strangle(alert: bool) -> void:
+	if strangle_target == null:
+		return
+	var m = strangle_target
+	strangle_target = null
+	strangle_t = 0.0
+	player.frozen = false
+	if is_instance_valid(m):
+		m.held = false
+		if alert and m.state != Monster.S.CHASE:
+			m._start_chase()
+		else:
+			m.awareness = maxf(m.awareness, 0.35)
+
+func _strangle_tick(delta: float) -> void:
+	if strangle_target == null:
+		return
+	var m = strangle_target
+	if not Input.is_action_pressed("interact"):
+		_cancel_strangle(false)
+		return
+	for o in monsters:
+		if o != m and o.sees:
+			say("ALGUÉM VIU VOCÊ!", 2.0)
+			_cancel_strangle(true)
+			return
+	strangle_t += delta
+	strangle_noise_t -= delta
+	if strangle_noise_t <= 0.0:
+		strangle_noise_t = 0.7
+		make_noise(m.pos, 45.0)       # o esperneio faz um barulhinho
+	if strangle_t >= strangle_time:
+		_finish_strangle(m)
+
+func _finish_strangle(m) -> void:
+	strangle_target = null
+	strangle_t = 0.0
+	player.frozen = false
+	m.held = false
+	Game.sfx("stab")
+	shake = 1.0
+	kill_monster(m, true)
+
+## Atalho instantâneo (usado em testes/desenvolvimento).
+func _stealth_kill(m) -> void:
+	player.facing = _dir_from(m.pos - player.pos)
+	_finish_strangle(m)
+
 func _interactions() -> void:
 	prompt = ""
-	if player.drop > 0.0:
+	if player.drop > 0.0 or strangle_target != null:
 		return
 	var press := Input.is_action_just_pressed("interact")
 	if player.hiding:
@@ -313,19 +479,14 @@ func _interactions() -> void:
 			player.leave_hide()
 			Game.sfx("hide")
 		return
-	if not key_taken and data.key.x >= 0 and player.pos.distance_to(key_pos) < 12.0:
+	if _extra_interactions(press):
+		return
+	if not key_taken and data.key.x >= 0 and key_area.overlaps_area(player.hurtbox):
 		key_taken = true
+		key_area.queue_free()
 		has_key = true
 		Game.sfx("key")
 		say("ARRETADO! PEGOU A CHAVE!")
-	var best: Furniture = null
-	var bd := 11.0
-	for f in furniture:
-		if f.hideable:
-			var d := rect_dist(f.rect, player.pos)
-			if d < bd:
-				bd = d
-				best = f
 	var door_near := false
 	if data.door.x >= 0 and not door_open:
 		door_near = player.pos.distance_to(cell_center(data.door)) < 20.0
@@ -337,7 +498,22 @@ func _interactions() -> void:
 			else:
 				Game.sfx("deny")
 				say("TRANCADA, OXE! CADÊ A CHAVE?")
-	elif best != null:
+		return
+	var tgt = _stealth_target()
+	if tgt != null:
+		prompt = "SEGURE E: ESTRANGULAR"
+		if press:
+			_begin_strangle(tgt)
+		return
+	var best: Furniture = null
+	var bd := 11.0
+	for f in furniture:
+		if f.hideable:
+			var d := rect_dist(f.rect, player.pos)
+			if d < bd:
+				bd = d
+				best = f
+	if best != null:
 		prompt = "E: SE ESCONDER"
 		if press:
 			_try_hide(best)
@@ -355,40 +531,187 @@ func _try_hide(f: Furniture) -> void:
 	player.hide_in(f)
 	Game.sfx("hide")
 
-func _open_door() -> void:
-	door_open = true
-	var dc := data.door
+func _open_tile(dc: Vector2i) -> void:
 	var idx := dc.y * data.w + dc.x
 	cells[idx] = "o"
 	solid[idx] = 0
 	opaque[idx] = 0
 	astar.set_point_solid(dc, false)
+	if door_bodies.has(dc):
+		door_bodies[dc].queue_free()      # a porta deixa de ser parede para os projéteis
+		door_bodies.erase(dc)
 	tile_layer.queue_redraw()
+
+func _open_door() -> void:
+	door_open = true
+	_open_tile(data.door)
 	Game.sfx("door")
 	if data.exit_mode == "collapse":
 		say("EITA... A PORTA RANGEU. VIXE MARIA!", 3.5)
 	else:
-		say("O PORTÃO ABRIU, ARRETADO!", 2.5)
+		say("O PORTÃO ABRIU... TÁ TUDO MUITO QUIETO.", 2.5)
+
+# ================================================================== combate
+func _try_fire() -> void:
+	if not Game.WEAPONS_ENABLED or not player.has_gun or player.hiding or player.frozen or player.drop > 0.0 or player.falling:
+		return
+	if player.shoot_cd > 0.0 or not Input.is_action_just_pressed("fire"):
+		return
+	var aim := player.aim
+	var best = null
+	var bd := 140.0
+	for m in monsters:
+		if m.scripted:
+			continue
+		var to: Vector2 = m.pos - player.pos
+		var d := to.length()
+		if d < bd and absf(angle_difference(aim.angle(), to.angle())) < 0.5 and line_of_sight(player.pos, m.pos):
+			bd = d
+			best = m
+	if best != null:
+		aim = (best.pos - player.pos).normalized()      # mira assistida
+	var b := Bullet.new()
+	b.level = self
+	b.pos = player.pos + aim * 6.0
+	b.vel = aim * 220.0
+	b.from_player = true
+	add_child(b)
+	bullets.append(b)
+	player.aim = aim
+	player.facing = _dir_from(aim)
+	player.shoot_cd = 0.4
+	player.flash_t = 0.08
+	Game.sfx("shot")
+	make_noise(player.pos, 150.0)
+
+func monster_shoot(m) -> void:
+	var dir: Vector2 = (player.pos - m.pos).normalized().rotated(randf_range(-0.07, 0.07))
+	var b := Bullet.new()
+	b.level = self
+	b.pos = m.pos + dir * 8.0
+	b.vel = dir * 125.0
+	b.from_player = false
+	add_child(b)
+	bullets.append(b)
+	Game.sfx("shot")
+	make_noise(m.pos, 110.0)
+
+func _update_bullets(_delta: float) -> void:
+	# as balas são Area2D e se movem/colidem sozinhas; aqui só limpamos a lista
+	bullets = bullets.filter(func(b): return is_instance_valid(b) and not b.is_queued_for_deletion())
+
+func hurt_player(amount: float) -> void:
+	if player.invuln > 0.0 or state != St.PLAY:
+		return
+	player.hp = maxf(0.0, player.hp - amount)
+	_cancel_strangle(true)
+	player.invuln = 1.0
+	flash_t = 0.3
+	shake = 2.5
+	Game.sfx("hurt")
+	if player.hp <= 0.0:
+		state = St.CAUGHT
+		caught_t = 0.0
+		player.moving = false
+		player.running = false
+		Game.sfx("catch")
 
 func _check_catch() -> void:
-	if player.hiding or player.falling:
+	if player.hiding or player.falling or state != St.PLAY:
 		return
 	for m in monsters:
-		if m.pos.distance_to(player.pos) < 10.0:
-			state = St.CAUGHT
-			caught_t = 0.0
-			player.moving = false
-			player.running = false
-			shake = 3.0
-			Game.sfx("catch")
-			return
+		if m.scripted or m.held:
+			continue
+		if m.body_area.overlaps_area(player.hurtbox):      # camadas: inimigos x jogador
+			if data.combat:
+				if m.melee_cd <= 0.0:
+					m.melee_cd = 1.0
+					Game.sfx("stab")
+					hurt_player(1.0)
+			else:
+				state = St.CAUGHT
+				caught_t = 0.0
+				player.moving = false
+				player.running = false
+				shake = 3.0
+				Game.sfx("catch")
+				return
+
+func kill_monster(m, _stealth: bool) -> void:
+	monsters.erase(m)
+	var c := Corpse.new()
+	c.pos = m.pos
+	c.position = m.pos.round()
+	c.flip = cos(m.facing) < 0.0
+	add_child(c)
+	corpses.append(c)
+	m.queue_free()
+	on_monster_killed(m)
+
+## Barulho (tiros): capangas por perto vão investigar.
+func make_noise(p: Vector2, radius: float) -> void:
+	for m in monsters:
+		if m.scripted or m.held or m.state == Monster.S.CHASE:
+			continue
+		if m.pos.distance_to(p) < radius:
+			m.state = Monster.S.INVESTIGATE
+			m.target = p
+			m.wait = 0.0
+			m._set_path(p)
+
+## Um capanga achou um corpo: todos os capangas da fase entram em alerta.
+func raise_alarm(p: Vector2, finder) -> void:
+	alarm_t = 25.0
+	Game.sfx("alarm")
+	say("ALARME! ACHARAM UM CORPO!", 3.0)
+	for m in monsters:
+		m.on_alarm(p)
+	if finder != null:
+		finder.alarm_icon_t = 2.0
+
+# ================================================================ itens
+func _update_pickups() -> void:
+	if player.hiding or player.drop > 0.0:
+		return
+	for pk in pickups:
+		if not pk["taken"] and pk["area"].overlaps_area(player.hurtbox):      # camadas: itens x jogador
+			take_pickup(pk)
+
+func take_pickup(pk: Dictionary) -> void:
+	var k: String = pk["kind"]
+	if k == "guardkey":
+		_consume(pk)
+		has_key = true
+		Game.sfx("key")
+		say("PEGOU A CHAVE DA SAÍDA!", 4.0)
+		return
+	if k == "arsenal":
+		_consume(pk)
+		player.has_gun = true
+		player.has_knife = true
+		has_key = true
+		Game.has_gun = true
+		Game.has_knife = true
+		Game.sfx("key")
+		say("REVÓLVER, FACA E A CHAVE DA SAÍDA!\nJ = ATIRAR. 3 TIROS MATAM UM CAPANGA.", 5.0)
+		return
+	var amt: float = HEAL.get(k, 0.5)
+	if player.hp >= player.max_hp - 0.01:
+		if heal_msg_t <= 0.0:
+			say("VIDA CHEIA! DEIXA PRA DEPOIS.", 1.5)
+			heal_msg_t = 3.0
+		return
+	_consume(pk)
+	player.hp = minf(player.max_hp, player.hp + amt)
+	Game.sfx("heal")
+	say("%s! %s" % [NAMES.get(k, "ITEM"), "+1 VIDA" if amt >= 1.0 else "+1/2 VIDA"], 2.0)
 
 func _check_tiles() -> void:
 	var pc := world_to_cell(player.pos)
 	var ch := cell_at(pc.x, pc.y)
 	if ch == "X" and data.exit_mode == "collapse":
 		_start_collapse()
-	elif ch == "Z":
+	elif ch == "Z" or ch == "T":
 		state = St.DONE
 		player.frozen = true
 		player.moving = false
@@ -432,9 +755,9 @@ func _collapse(delta: float) -> void:
 
 func _caught(delta: float) -> void:
 	caught_t += delta
-	if caught_t > 1.3 and Input.is_action_just_pressed("confirm"):
+	if caught_t > 1.8 or (caught_t > 1.0 and Input.is_action_just_pressed("confirm")):
 		state = St.DONE
-		retry_requested.emit()
+		defeated.emit()
 
 # ===================================================== câmera e escuridão
 func _update_camera() -> void:
@@ -456,3 +779,59 @@ func _update_darkness() -> void:
 		r = maxf(18.0, r - caught_t * 45.0)
 	darkness_mat.set_shader_parameter("center", c)
 	darkness_mat.set_shader_parameter("radius", r)
+
+# ============================================================== física e itens
+## Corpos estáticos nas camadas: paredes e móveis altos (camada 1).
+func _build_physics() -> void:
+	wall_body = StaticBody2D.new()
+	wall_body.name = "Paredes"
+	wall_body.collision_layer = Game.L_WALL
+	wall_body.collision_mask = 0
+	add_child(wall_body)
+	for y in range(data.h):
+		var x := 0
+		while x < data.w:
+			var i := y * data.w + x
+			if opaque[i] == 1 and cells[i] != "D":
+				var x0 := x
+				while x < data.w and opaque[y * data.w + x] == 1 and cells[y * data.w + x] != "D":
+					x += 1
+				wall_body.add_child(PhysUtil.rect_shape(Vector2((x - x0) * T, T), Vector2(x0 * T + (x - x0) * T / 2.0, y * T + T / 2.0)))
+			else:
+				x += 1
+			if cells[i] == "D":
+				var body := StaticBody2D.new()
+				body.collision_layer = Game.L_WALL
+				body.collision_mask = 0
+				body.add_child(PhysUtil.rect_shape(Vector2(T, T), Vector2(T / 2.0, T / 2.0)))
+				body.position = Vector2(x0_of(i), y * T)
+				add_child(body)
+				door_bodies[Vector2i(i % data.w, y)] = body
+
+func x0_of(i: int) -> float:
+	return float((i % data.w) * T)
+
+## Tochas das paredes de pedra: AnimatedSprite2D com a animação "flame".
+func _spawn_torch_flames() -> void:
+	if data.theme != "cellar":
+		return
+	for y in range(data.h):
+		for x in range(data.w):
+			if cell_at(x, y) == "#" and cell_at(x, y + 1) != "#" and (x * 7 + y * 13) % 11 == 3:
+				var fl := Art.make_flame()
+				fl.position = Vector2(x * T + 8, y * T + 6)
+				fl.z_index = -9
+				add_child(fl)
+
+func _add_pickup(kind: String, p: Vector2) -> Dictionary:
+	var area := PhysUtil.area(Game.L_ITEM, Game.L_PLAYER, 11.0)
+	area.position = p
+	add_child(area)
+	var pk := {"kind": kind, "pos": p, "taken": false, "area": area}
+	pickups.append(pk)
+	return pk
+
+func _consume(pk: Dictionary) -> void:
+	pk["taken"] = true
+	if is_instance_valid(pk["area"]):
+		pk["area"].queue_free()
