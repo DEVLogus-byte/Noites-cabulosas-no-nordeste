@@ -34,7 +34,7 @@ var sprite: CharSprite       # AnimatedSprite2D com a spritesheet assets/sprites
 
 func _ready() -> void:
 	position = pos.round()
-	hurtbox = PhysUtil.area(Game.L_PLAYER, Game.L_ITEM, 5.0)
+	hurtbox = preload("res://scenes/fisica/hurtbox_jogador.tscn").instantiate()      # Area2D camada 2 "jogador"
 	hurtbox.name = "Hurtbox"
 	add_child(hurtbox)
 	sprite = CharSprite.new()

@@ -1,0 +1,49 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/forest_layer.gd" id="1"]
+
+[node name="Parallax" type="ParallaxBackground"]
+
+[node name="Ceu" type="ParallaxLayer" parent="."]
+motion_scale = Vector2(0.0, 1)
+
+[node name="Desenho" type="Node2D" parent="Ceu"]
+script = ExtResource("1")
+kind = "sky"
+period = 240
+
+[node name="Colinas" type="ParallaxLayer" parent="."]
+motion_scale = Vector2(0.08, 1)
+motion_mirroring = Vector2(240, 0)
+
+[node name="Desenho" type="Node2D" parent="Colinas"]
+script = ExtResource("1")
+kind = "hills"
+period = 240
+
+[node name="ArvoresLonge" type="ParallaxLayer" parent="."]
+motion_scale = Vector2(0.25, 1)
+motion_mirroring = Vector2(240, 0)
+
+[node name="Desenho" type="Node2D" parent="ArvoresLonge"]
+script = ExtResource("1")
+kind = "trees_far"
+period = 240
+
+[node name="ArvoresPerto" type="ParallaxLayer" parent="."]
+motion_scale = Vector2(0.55, 1)
+motion_mirroring = Vector2(240, 0)
+
+[node name="Desenho" type="Node2D" parent="ArvoresPerto"]
+script = ExtResource("1")
+kind = "trees_near"
+period = 240
+
+[node name="Chao" type="ParallaxLayer" parent="."]
+motion_scale = Vector2(1.0, 1)
+motion_mirroring = Vector2(240, 0)
+
+[node name="Desenho" type="Node2D" parent="Chao"]
+script = ExtResource("1")
+kind = "ground"
+period = 240

@@ -1,4 +1,4 @@
-# Noites Cabulosas V7 — Godot 4.3+
+# Noites Cabulosas (Demo) — Godot 4.3+
 
 Autor: **Lucas Pyetro da Silva Nunes** (equipe de 1 pessoa — GDD de 1 página).
 

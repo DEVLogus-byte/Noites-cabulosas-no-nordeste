@@ -1,11 +1,18 @@
+@tool
 class_name ForestLayer
 extends Node2D
 ## Camada de floresta noturna desenhada por código. É usada nas camadas do
 ## ParallaxBackground da corrida e como cenário estático da cutscene da captura.
 ## kind: "sky", "hills", "trees_far", "trees_near" ou "ground"
 
-@export var kind := "sky"
-@export var period := 240
+@export var kind := "sky":
+	set(v):
+		kind = v
+		queue_redraw()
+@export var period := 240:
+	set(v):
+		period = v
+		queue_redraw()
 
 func _draw() -> void:
 	match kind:

@@ -10,6 +10,10 @@ signal defeated            # o jogador foi pego / ficou sem vida (vai para a cen
 enum St { PLAY, COLLAPSE, CAUGHT, DONE, READ }
 
 const T := 16
+const ITEM_SCENE := preload("res://scenes/fisica/item.tscn")          # Area2D camada 4 "itens"
+const PAREDES_SCENE := preload("res://scenes/fisica/paredes.tscn")    # StaticBody2D camada 1 "paredes"
+const PORTA_SCENE := preload("res://scenes/fisica/porta.tscn")        # StaticBody2D camada 1 (some ao abrir)
+const BALA_SCENE := preload("res://scenes/fisica/bala.tscn")          # Area2D camada 5 "projeteis"
 const SCREEN := Vector2(240, 160)
 const CRACK_TIME := 1.6
 
@@ -166,7 +170,7 @@ func _ready() -> void:
 
 	if data.key.x >= 0:
 		key_pos = cell_center(data.key)
-		key_area = PhysUtil.area(Game.L_ITEM, Game.L_PLAYER, 12.0)
+		key_area = ITEM_SCENE.instantiate()
 		key_area.position = key_pos
 		add_child(key_area)
 	if data.combat:
@@ -570,7 +574,7 @@ func _try_fire() -> void:
 			best = m
 	if best != null:
 		aim = (best.pos - player.pos).normalized()      # mira assistida
-	var b := Bullet.new()
+	var b: Bullet = BALA_SCENE.instantiate()
 	b.level = self
 	b.pos = player.pos + aim * 6.0
 	b.vel = aim * 220.0
@@ -586,7 +590,7 @@ func _try_fire() -> void:
 
 func monster_shoot(m) -> void:
 	var dir: Vector2 = (player.pos - m.pos).normalized().rotated(randf_range(-0.07, 0.07))
-	var b := Bullet.new()
+	var b: Bullet = BALA_SCENE.instantiate()
 	b.level = self
 	b.pos = m.pos + dir * 8.0
 	b.vel = dir * 125.0
@@ -783,10 +787,7 @@ func _update_darkness() -> void:
 # ============================================================== física e itens
 ## Corpos estáticos nas camadas: paredes e móveis altos (camada 1).
 func _build_physics() -> void:
-	wall_body = StaticBody2D.new()
-	wall_body.name = "Paredes"
-	wall_body.collision_layer = Game.L_WALL
-	wall_body.collision_mask = 0
+	wall_body = PAREDES_SCENE.instantiate()
 	add_child(wall_body)
 	for y in range(data.h):
 		var x := 0
@@ -800,10 +801,7 @@ func _build_physics() -> void:
 			else:
 				x += 1
 			if cells[i] == "D":
-				var body := StaticBody2D.new()
-				body.collision_layer = Game.L_WALL
-				body.collision_mask = 0
-				body.add_child(PhysUtil.rect_shape(Vector2(T, T), Vector2(T / 2.0, T / 2.0)))
+				var body: StaticBody2D = PORTA_SCENE.instantiate()
 				body.position = Vector2(x0_of(i), y * T)
 				add_child(body)
 				door_bodies[Vector2i(i % data.w, y)] = body
@@ -824,7 +822,7 @@ func _spawn_torch_flames() -> void:
 				add_child(fl)
 
 func _add_pickup(kind: String, p: Vector2) -> Dictionary:
-	var area := PhysUtil.area(Game.L_ITEM, Game.L_PLAYER, 11.0)
+	var area: Area2D = ITEM_SCENE.instantiate()
 	area.position = p
 	add_child(area)
 	var pk := {"kind": kind, "pos": p, "taken": false, "area": area}

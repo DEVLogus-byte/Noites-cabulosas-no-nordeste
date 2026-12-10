@@ -59,7 +59,7 @@ var sprite: CharSprite       # AnimatedSprite2D com a spritesheet assets/sprites
 func _ready() -> void:
 	position = pos.round()
 	anim = randf() * 10.0
-	body_area = PhysUtil.area(Game.L_ENEMY, Game.L_PLAYER, 7.0)
+	body_area = preload("res://scenes/fisica/corpo_inimigo.tscn").instantiate()      # Area2D camada 3 "inimigos"
 	body_area.name = "Corpo"
 	add_child(body_area)
 	sprite = CharSprite.new()

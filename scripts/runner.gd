@@ -56,14 +56,8 @@ func _ready() -> void:
 	rng.seed = 424242
 	chasers = clampi(Game.guards_alive, 0, 6)
 	# --- cenário em camadas (parallax): quanto menor o motion_scale, mais "longe" a camada
-	bg = ParallaxBackground.new()
-	bg.name = "Parallax"
+	bg = preload("res://scenes/floresta_parallax.tscn").instantiate()      # ParallaxBackground montado no editor
 	add_child(bg)
-	_add_layer("Ceu", "sky", 0.0, 0)
-	_add_layer("Colinas", "hills", 0.08, 240)
-	_add_layer("ArvoresLonge", "trees_far", 0.25, 240)
-	_add_layer("ArvoresPerto", "trees_near", 0.55, 240)
-	_add_layer("Chao", "ground", 1.0, 240)
 	# --- animação das pernas (AnimationPlayer "run")
 	_anim = AnimUtil.step_player(self)
 	_anim.play("run")
@@ -77,17 +71,6 @@ func _ready() -> void:
 	py = LANES[lane]
 	lamp_y = LANES[lamp_lane]
 	_spawn_until(world_x + 300.0)
-
-func _add_layer(layer_name: String, kind: String, scale_x: float, mirror: int) -> void:
-	var pl := ParallaxLayer.new()
-	pl.name = layer_name
-	pl.motion_scale = Vector2(scale_x, 1.0)
-	pl.motion_mirroring = Vector2(mirror, 0)
-	var fl := ForestLayer.new()
-	fl.kind = kind
-	fl.period = 240
-	pl.add_child(fl)
-	bg.add_child(pl)
 
 func say(text: String, seconds: float = 2.5) -> void:
 	msg = text

@@ -12,13 +12,9 @@ var from_player := false
 var life := 1.6
 
 func _ready() -> void:
+	# camada 5 "projeteis" e a forma vêm de scenes/fisica/bala.tscn; a máscara depende de quem atirou
 	collision_layer = Game.L_BULLET
 	collision_mask = Game.L_WALL | (Game.L_ENEMY if from_player else Game.L_PLAYER)
-	var cs := CollisionShape2D.new()
-	var sh := CircleShape2D.new()
-	sh.radius = 2.5
-	cs.shape = sh
-	add_child(cs)
 	body_entered.connect(func(_body): _die())       # bateu na parede
 	area_entered.connect(_on_area)
 	position = pos
